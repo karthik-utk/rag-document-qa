@@ -1,5 +1,8 @@
+import chromadb
+
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from sentence_transformers import SentenceTransformer
 
 pdf_path = "documents/Syllabus.pdf"
 loader = PyPDFLoader(pdf_path)
@@ -13,10 +16,21 @@ text_splitter = RecursiveCharacterTextSplitter(
 
 chunks = text_splitter.split_documents(pages)
 
-print('Total no of pages:',len(pages))
-print('\nFirst 300 characters of first page:\n')
-print(pages[0].page_content[:300])
+client = chromadb.Client()
 
-print('Total chunks: ',len(chunks))
-print('First chunk:\n',chunks[0])
-print('\nSecond chunk:\n',chunks[1])
+collection = client.create_collection(
+    name="syllabus_collection"
+)
+
+embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+
+texts = [chunk.page_content for chunk in chunks]
+embeddings = embedding_model.encode(texts)
+
+collection.add(
+    ids=[str(i) for i in range(len(chunks))],
+    documents=[chunk.page_content for chunk in chunks],
+    embeddings=embeddings.tolist()
+)
+
+print("Total documents stored:", collection.count())
