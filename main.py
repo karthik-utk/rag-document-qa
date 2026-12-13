@@ -1,10 +1,21 @@
-import chromadb
 import re
+import os
+import chromadb
+from google import genai
+from dotenv import load_dotenv
+from test_questions import test_questions
 
-
+from sentence_transformers import SentenceTransformer
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sentence_transformers import SentenceTransformer
+
+DISTANCE_THRESHOLD = 0.95
+
+load_dotenv()
+
+API_KEY = os.getenv("GEMINI_API_KEY")
+gemini_client = genai.Client(api_key=API_KEY)
+MODEL_NAME = "gemini-3.5-flash"
 
 pdf_path = "documents/Syllabus.pdf"
 loader = PyPDFLoader(pdf_path)
@@ -25,9 +36,9 @@ text_splitter = RecursiveCharacterTextSplitter(
 
 chunks = text_splitter.split_documents(pages)
 
-client = chromadb.Client()
+chroma_client = chromadb.Client()
 
-collection = client.create_collection(
+collection = chroma_client.create_collection(
     name="syllabus_collection"
 )
 
@@ -52,19 +63,105 @@ def retrieve_chunks(question):
         n_results=3
     )
 
-    for i in range(len(results["documents"][0])):
-        print(f"\nResult {i+1}:")
+    best_distance = results["distances"][0][0]
+    print("Best distance:", best_distance)
+    
+    if best_distance > DISTANCE_THRESHOLD:
+        print("I don't know based on this document")
+        return None, None
 
-        print("Distance:", results["distances"][0][i])
+    context = "\n\n".join(
+        f"[Source Page {metadata['page'] + 1}]\n{document}"
+        for document, metadata in zip(
+            results["documents"][0],
+            results["metadatas"][0]
+        )
+    )
+    return context, results["metadatas"][0]
 
-        print("Page:", results["metadatas"][0][i]["page"] + 1)
+def generate_answer(question, context):
 
-        print("Content:")
-        print(results["documents"][0][i])
+    prompt = f"""
+    You are a document-based question-answering assistant.
 
-print("Total embeddings:", len(embeddings))
-print("Embedding vector length:", len(embeddings[0]))
+    Rules:
+    1. Answer using ONLY the provided context.
+    2. Do not use outside knowledge.
+    3. If the answer is missing or insufficient, say:
+       "I don't know based on this document."
+    4. Mention the source page number(s) for your answer.
+    5. Never invent information or page numbers.
 
-retrieve_chunks("What are the course objectives of Machine Learning?")
-retrieve_chunks("What are the course outcomes?")
-retrieve_chunks("Who is the CEO of Google?")
+    Context:
+    {context}
+
+    Question:
+    {question}
+    """
+
+    response = gemini_client.models.generate_content(
+        model=MODEL_NAME,
+        contents=prompt
+    )
+
+    return response.text
+
+def answer_question(question):
+
+    context, metadata = retrieve_chunks(question)
+
+    if context is None:
+        return
+
+    answer = generate_answer(question, context)
+
+    print("\nGemini Answer:")
+    print(answer)
+
+def evaluate_retrieval():
+
+    correct = 0
+    total = len(test_questions)
+
+    for item in test_questions:
+
+        question = item["question"]
+        expected = item["answerable"]
+
+        question_embedding = embedding_model.encode([question])
+
+        results = collection.query(
+            query_embeddings=question_embedding.tolist(),
+            n_results=3
+        )
+
+        best_distance = results["distances"][0][0]
+
+        predicted = best_distance <= DISTANCE_THRESHOLD
+
+        if predicted == expected:
+            correct += 1
+
+        print("\nQuestion:", question)
+        print("Expected:", expected)
+        print("Predicted:", predicted)
+        print("Best distance:", best_distance)
+
+    print("\nCorrect:", correct, "/", total)
+    print("Incorrect:", total - correct, "/", total)
+    print("Accuracy:", round(correct / total * 100, 2), "%")
+
+if __name__ == "__main__":
+
+    print("\nWelcome to Syllabus RAG Assistant!")
+
+    while True:
+        question = input("\nAsk your question (type 'quit' to exit): ")
+
+        if question.lower() == "quit":
+            print("Goodbye!")
+            break
+
+        answer_question(question)
+
+evaluate_retrieval()
