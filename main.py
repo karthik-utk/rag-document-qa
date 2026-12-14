@@ -4,6 +4,7 @@ import chromadb
 from google import genai
 from dotenv import load_dotenv
 from test_questions import test_questions
+from heldout_questions import heldout_questions
 
 from sentence_transformers import SentenceTransformer
 from langchain_community.document_loaders import PyPDFLoader
@@ -15,7 +16,7 @@ load_dotenv()
 
 API_KEY = os.getenv("GEMINI_API_KEY")
 gemini_client = genai.Client(api_key=API_KEY)
-MODEL_NAME = "gemini-3.5-flash"
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 pdf_path = "documents/Syllabus.pdf"
 loader = PyPDFLoader(pdf_path)
@@ -99,12 +100,16 @@ def generate_answer(question, context):
     {question}
     """
 
-    response = gemini_client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt
-    )
+    try:
+        response = gemini_client.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt
+        )
+        return response.text
+    except Exception as e:
+        print("Gemini API error:", e)
+        return "Unable to generate an answer right now. Please try again later."
 
-    return response.text
 
 def answer_question(question):
 
@@ -151,8 +156,41 @@ def evaluate_retrieval():
     print("Incorrect:", total - correct, "/", total)
     print("Accuracy:", round(correct / total * 100, 2), "%")
 
-if __name__ == "__main__":
+def evaluate_heldout():
 
+    correct = 0
+    total = len(heldout_questions)
+
+    for item in heldout_questions:
+
+        question = item["question"]
+        expected = item["answerable"]
+
+        question_embedding = embedding_model.encode([question])
+
+        results = collection.query(
+            query_embeddings=question_embedding.tolist(),
+            n_results=3
+        )
+
+        best_distance = results["distances"][0][0]
+
+        predicted = best_distance <= 0.95
+
+        if predicted == expected:
+            correct += 1
+
+        print("\nQuestion:", question)
+        print("Expected:", expected)
+        print("Predicted:", predicted)
+        print("Best distance:", best_distance)
+
+    print("\nHeld-out results:")
+    print("Correct:", correct, "/", total)
+    print("Incorrect:", total - correct, "/", total)
+    print("Accuracy:", round(correct / total * 100, 2), "%")
+
+if __name__ == "__main__":
     print("\nWelcome to Syllabus RAG Assistant!")
 
     while True:
@@ -163,5 +201,3 @@ if __name__ == "__main__":
             break
 
         answer_question(question)
-
-evaluate_retrieval()
