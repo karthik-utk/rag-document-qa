@@ -1,3 +1,15 @@
+import rag_pipeline
+
+from rag_pipeline import (
+    initialize_rag,
+    DISTANCE_THRESHOLD,
+    retrieve_chunks,
+    generate_answer
+)
+
+from test_questions import test_questions
+from heldout_questions import heldout_questions
+
 def answer_question(question):
 
     context, metadata, best_distance, passed_threshold = retrieve_chunks(question)
@@ -20,9 +32,9 @@ def evaluate_retrieval():
         question = item["question"]
         expected = item["answerable"]
 
-        question_embedding = embedding_model.encode([question])
+        question_embedding = rag_pipeline.embedding_model.encode([question])
 
-        results = collection.query(
+        results = rag_pipeline.collection.query(
             query_embeddings=question_embedding.tolist(),
             n_results=3
         )
@@ -53,16 +65,16 @@ def evaluate_heldout():
         question = item["question"]
         expected = item["answerable"]
 
-        question_embedding = embedding_model.encode([question])
+        question_embedding = rag_pipeline.embedding_model.encode([question])
 
-        results = collection.query(
+        results = rag_pipeline.collection.query(
             query_embeddings=question_embedding.tolist(),
             n_results=3
         )
 
         best_distance = results["distances"][0][0]
 
-        predicted = best_distance <= 0.95
+        predicted = best_distance <= DISTANCE_THRESHOLD
 
         if predicted == expected:
             correct += 1
@@ -78,6 +90,7 @@ def evaluate_heldout():
     print("Accuracy:", round(correct / total * 100, 2), "%")
 
 if __name__ == "__main__":
+    initialize_rag()
     print("\nWelcome to Syllabus RAG Assistant!")
 
     while True:
